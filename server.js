@@ -30,13 +30,14 @@ function newFight(send) {
 
 // ---------- games
 const games = new Map();
-const PICK = { mode: ['2', '3'], map: ['r', '0', '1', '2'], size: ['50,50', '75,75', '75,100', '100,125'], fill: ['0', '1', '2'], side: ['0', '1', '2', 'r'], timer: ['0', '120', '180', '300', '600'], priv: ['0', '1'] };
+const PICK = { mode: ['2', '3', '4'], map: ['r', 'o', '0', '1', '2', '3'], size: ['30,30', '50,50', '75,75', '75,100', '100,125'], fill: ['0', '1', '2'], side: ['0', '1', '2', '3', 'r'], timer: ['0', '120', '180', '300', '600'], priv: ['0', '1'] };
 const STANDARD = { mode: '2', map: 'r', size: '75,75', fill: '1', side: 'r', timer: '300', priv: '0' };
 function settings(c) {
   c = c && typeof c === 'object' ? c : {}; const o = {};
   for (const k in PICK) o[k] = PICK[k].includes(String(c[k])) ? String(c[k]) : STANDARD[k];
-  o.team = Math.max(1, Math.min(o.mode === '3' ? 5 : 10, Math.floor(+c.team) || 5)); o.num = Math.max(1, Math.min(99999, Math.floor(+c.num) || 1));
-  if (o.side === '2' && o.mode === '2') o.side = 'r';
+  o.team = Math.max(1, Math.min({ 2: 10, 3: 5, 4: 3 }[o.mode], Math.floor(+c.team) || 3)); o.num = Math.max(1, Math.min(99999, Math.floor(+c.num) || 1));
+  if (+o.side >= +o.mode) o.side = 'r';
+  if (o.map === 'o' ? !['30,30', '50,50', '75,75'].includes(o.size) : o.size === '30,30') o.size = '50,50';
   return o;
 }
 const nameOf = n => String(n || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 20) || 'Somebody';

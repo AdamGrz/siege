@@ -8,4 +8,3 @@
 **Render:** New > Web Service, pick the repository. Runtime: Node. Build command: `npm install`. Start command: `npm start`. Instance type: Free.
 
 **Updating:** replace `public/index.html` (and `server.js` if it has changed) and push. A restart ends any games in progress.
-"# siege" 
