@@ -8,3 +8,5 @@
 **Render:** New > Web Service, pick the repository. Runtime: Node. Build command: `npm install`. Start command: `npm start`. Instance type: Free.
 
 **Updating:** replace `public/index.html` (and `server.js` if it has changed) and push. A restart ends any games in progress.
+
+**Voice chat** works by itself on an https address (Render has one) and on localhost. If some pairs of players never get connected, their networks need a relay (TURN) server: rent one and set `TURN_URL`, `TURN_USER` and `TURN_PASS` under Environment on Render.

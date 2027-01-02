@@ -6,6 +6,10 @@ const http = require('http'), fs = require('fs'), path = require('path'), zlib =
 const PORT = process.env.PORT || 3000;
 const MAX_GAMES = 40;          // games at the same time
 const AWAY = +process.env.AWAY || 180; // seconds a player who lost the connection has to come back
+// voice chat: where browsers find out their own address. If two players' networks do not allow a direct connection, a relay (TURN) server helps:
+// rent one and set TURN_URL, TURN_USER and TURN_PASS in Render's settings. Without one, such a pair simply does not hear each other
+const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+if (process.env.TURN_URL) ICE.push({ urls: process.env.TURN_URL.split(',').map(s => s.trim()), username: process.env.TURN_USER || '', credential: process.env.TURN_PASS || '' });
 const EMPTY = 120;             // seconds until a game that nobody is connected to is thrown away
 
 // ---------- the page, and the rules inside it
@@ -51,13 +55,13 @@ class Game {
   add(name, side) {
     const free = Array.from({ length: +this.cfg.mode }, (_, i) => i).filter(i => !this.players.some(p => p.side === i));
     if (this.phase !== 'wait' || !free.length) throw fail('That game is already full');
-    const p = { side: free.includes(side) ? side : free[crypto.randomInt(free.length)], name: nameOf(name), token: crypto.randomBytes(18).toString('base64url'), res: null, away: 0, ready: false, gone: false, again: false, kits: null, n: 0 };
+    const p = { side: free.includes(side) ? side : free[crypto.randomInt(free.length)], name: nameOf(name), token: crypto.randomBytes(18).toString('base64url'), res: null, away: 0, ready: false, gone: false, again: false, kits: null, n: 0, voice: 0, notes: 0 };
     this.players.push(p); this.players.sort((a, b) => a.side - b.side);
     if (this.players.length === +this.cfg.mode) this.toEquip(); else this.tell();
     return { code: this.code, token: p.token, side: p.side };
   }
   send(p, o) { o.n = ++p.n; if (p.res) p.res.write('data: ' + JSON.stringify(o) + '\n\n'); }
-  lobby() { return { phase: this.phase, cfg: this.cfg, players: this.players.map(p => ({ side: p.side, name: p.name, on: !!p.res, ready: p.ready, gone: p.gone })) }; }
+  lobby() { return { phase: this.phase, cfg: this.cfg, players: this.players.map(p => ({ side: p.side, name: p.name, on: !!p.res, ready: p.ready, gone: p.gone, v: p.voice })) }; }
   tell() { for (const p of this.players) this.send(p, { lobby: this.lobby() }); }
   mine(p) { return this.traits.slice(p.side * 10, p.side * 10 + this.cfg.team); }
   toEquip() {
@@ -72,7 +76,7 @@ class Game {
   }
   // somebody has left, or stayed away too long
   quit(p) {
-    if (p.gone) return; if (p.res) { p.res.end(); p.res = null; }
+    if (p.gone) return; p.voice = 0; if (p.res) { p.res.end(); p.res = null; }
     if (this.phase === 'wait') { this.players = this.players.filter(q => q !== p); if (!this.players.length) return games.delete(this.code); return this.tell(); }
     p.gone = true; const left = this.players.filter(q => !q.gone); if (!left.length) return games.delete(this.code);
     if (this.phase === 'equip') { if (left.length < 2) return this.close(p.name + ' has left the game'); return this.tryStart(); }
@@ -84,6 +88,7 @@ class Game {
     if (left.length < 2) throw fail('The other players have left'); if (left.every(q => q.again)) this.toEquip();
   }
   second() { // once a second
+    for (const p of this.players) p.notes = Math.max(0, p.notes - 1);
     for (const p of [...this.players]) if (!p.gone && !p.res && ++p.away > (this.phase === 'wait' ? 60 : AWAY)) this.quit(p);
     if (this.players.some(p => p.res)) this.empty = 0; else if (++this.empty > EMPTY) return games.delete(this.code);
     if (this.phase === 'play') this.fight.tick();
@@ -103,6 +108,10 @@ function find(code, token) {
 const API = {
   create(q) { if (games.size >= MAX_GAMES) throw fail('The server is full. Try again later', 503); const g = new Game(settings(q.cfg)); return g.add(q.name, g.cfg.side === 'r' ? -1 : +g.cfg.side); },
   join(q) { const g = games.get(String(q.code || '').trim().toUpperCase()); if (!g) throw fail('There is no game with that code', 404); return g.add(q.name, -1); },
+  // joining (or leaving) the voice chat, and passing on a note from one player's browser to another's. The server never hears anything
+  voice(q) { const [g, p] = find(q.code, q.token); p.voice = q.on ? (g.stays = (g.stays || 0) + 1) : 0; g.tell(); return { v: p.voice, ice: ICE }; },
+  signal(q) { const [g, p] = find(q.code, q.token), to = g.players.find(o => o.side === q.to && !o.gone), d = q.d; if (!to || to === p || !p.voice || !to.voice || p.voice !== q.me || to.voice !== q.you) return {};
+    if (!d || !['offer', 'answer'].includes(d.type) || typeof d.sdp !== 'string' || d.sdp.length > 20000 || p.notes > 60) return {}; p.notes++; g.send(to, { sig: { from: p.side, me: q.me, you: q.you, d: { type: d.type, sdp: d.sdp } } }); return {}; },
   ping(q) { find(q.code, q.token); return {}; },
   leave(q) { const [g, p] = find(q.code, q.token); g.quit(p); return {}; },
   ready(q) { const [g, p] = find(q.code, q.token); if (g.phase !== 'equip') return {}; p.kits = Array.isArray(q.kits) ? q.kits.slice(0, 10) : []; p.ready = true; setImmediate(() => { try { g.tryStart(); } catch (e) { console.error(e); g.close('Something went wrong on the server'); } }); return {}; },
